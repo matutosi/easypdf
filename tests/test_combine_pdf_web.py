@@ -16,10 +16,11 @@ def test_sort_by_name_ignores_case():
     assert web.sort_by_name(["b.pdf", "A.pdf", "a2.pdf"]) == [1, 2, 0]
 
 
-def test_apply_order_changes_and_keeps_ties_in_name_order():
-    # 添字 0,1,2 (名前順) に順番 3,1,2 -> 1,2,0
-    assert web.apply_order([0, 1, 2], [3, 1, 2]) == [1, 2, 0]
-    assert web.apply_order([0, 1, 2], [1, 1, 1]) == [0, 1, 2]
+def test_move_swaps_and_stops_at_edges():
+    assert web.move([0, 1, 2], 1, -1) == [1, 0, 2]
+    assert web.move([0, 1, 2], 1, 1) == [0, 2, 1]
+    assert web.move([0, 1, 2], 0, -1) == [0, 1, 2]
+    assert web.move([0, 1, 2], 2, 1) == [0, 1, 2]
 
 
 def test_merge_pdfs_order_and_page_count():
@@ -31,3 +32,14 @@ def test_merge_pdfs_order_and_page_count():
 
 def test_max_files_is_99():
     assert web.MAX_FILES == 99
+
+
+def test_thumbnails_one_png_per_page_even_with_many_pages():
+    """旧版は縦に連結して JPEG の高さの上限を超えた. ページごとに分ければ起きない."""
+    data = (FIX / "01.pdf").read_bytes()
+    big = web.merge_pdfs([data] * 60)
+    n = len(PdfReader(io.BytesIO(big)).pages)
+    for width in (50, 293, 500):
+        imgs = web.render_thumbnails(big, width)
+        assert len(imgs) == n
+        assert imgs[0][:8] == b"\x89PNG\r\n\x1a\n"

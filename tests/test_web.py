@@ -53,10 +53,10 @@ class TestWidgets:
         assert len(at.get("file_uploader")) == 1
 
     def test_combine_pdf_web_widgets(self, tmp_path, monkeypatch):
-        """PDF の受け口が出る．タブは 4 つ (アップロード・結合順・結合・ダウンロード)."""
+        """PDF の受け口が出る．タブは 5 つ (アップロード・結合順・結合・プレビュー・ダウンロード)."""
         at = run_app(WEB_APPS["combine_pdf"], tmp_path, monkeypatch)
         assert len(at.get("file_uploader")) == 1
-        assert len(at.tabs) == 4
+        assert len(at.tabs) == 5
 
 
 class TestSource:

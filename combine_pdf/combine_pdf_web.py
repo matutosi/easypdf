@@ -1,12 +1,13 @@
 """
-PDF を結合する Streamlit アプリ (streamlit + pypdf + pandas).
+PDF を結合する Streamlit アプリ (streamlit + pypdf + PyMuPDF).
 
-4 つのタブで進める.
+作業ごとに 5 つのタブで進める.
 
 1. アップロード: PDF を選ぶ (最大 99 ファイル)
-2. 結合順:       既定はファイル名順. 表の「順番」を書き換えると並べ替えられる
+2. 結合順:       既定はファイル名順. 「▲」「▼」ボタンをマウスで押して並べ替える
 3. 結合:         結合を実行する
-4. ダウンロード: 結合した PDF を受け取る
+4. プレビュー:   ページごとのサムネイル (幅を指定できる)
+5. ダウンロード: 結合した PDF を受け取る
 
 起動: streamlit run combine_pdf_web.py
 """
@@ -14,7 +15,7 @@ PDF を結合する Streamlit アプリ (streamlit + pypdf + pandas).
 import datetime
 import io
 
-import pandas as pd
+import pymupdf  # PyMuPDF
 import streamlit as st
 from pypdf import PdfReader, PdfWriter
 
@@ -26,13 +27,17 @@ def sort_by_name(names):
     return sorted(range(len(names)), key=lambda i: (names[i].lower(), names[i]))
 
 
-def apply_order(default_idx, orders):
-    """「順番」の値で並べ替えた添字を返す.
+def move(order, pos, delta):
+    """order の pos 番目を delta (-1: 上へ, +1: 下へ) だけ動かした新しいリストを返す.
 
-    default_idx: 名前順に並べた添字. orders: それぞれの添字に付けた順番.
-    同じ順番どうしは名前順のまま (安定ソート).
+    端を越えるときは，そのままのリストを返す.
     """
-    return [i for _, i in sorted(zip(orders, default_idx), key=lambda t: t[0])]
+    new = pos + delta
+    if not (0 <= pos < len(order) and 0 <= new < len(order)):
+        return list(order)
+    out = list(order)
+    out[pos], out[new] = out[new], out[pos]
+    return out
 
 
 def merge_pdfs(streams):
@@ -45,22 +50,53 @@ def merge_pdfs(streams):
     return out.getvalue()
 
 
+def render_thumbnails(pdf_bytes, width):
+    """各ページを幅 width (px) の PNG にして，バイト列のリストで返す.
+
+    1 枚に連結しないので，ページ数が多くても画像の大きさの上限に当たらない.
+    """
+    images = []
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        for page in doc:
+            zoom = width / page.rect.width
+            pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom))
+            images.append(pix.tobytes("png"))
+    return images
+
+
+@st.cache_data(show_spinner="サムネイルを作っています…")
+def cached_thumbnails(pdf_bytes, width):
+    return render_thumbnails(pdf_bytes, width)
+
+
+def _move_cb(pos, delta):
+    ss = st.session_state
+    ss["order"] = move(ss["order"], pos, delta)
+    ss["merged"] = None
+
+
+def _reset_cb(names):
+    ss = st.session_state
+    ss["order"] = sort_by_name(names)
+    ss["merged"] = None
+
+
 def main():
     st.set_page_config(page_title="PDF 結合", layout="centered")
     st.title("PDF 結合")
 
     ss = st.session_state
-    ss.setdefault("reset_n", 0)  # 「名前順に戻す」で表を作り直すための番号
     ss.setdefault("merged", None)
+    ss.setdefault("order", [])
 
-    tab_up, tab_order, tab_merge, tab_dl = st.tabs(
-        ["1. アップロード", "2. 結合順", "3. 結合", "4. ダウンロード"]
+    tab_up, tab_order, tab_merge, tab_prev, tab_dl = st.tabs(
+        ["1. アップロード", "2. 結合順", "3. 結合", "4. プレビュー", "5. ダウンロード"]
     )
 
     # --- 1. アップロード ---
     with tab_up:
         uploaded = st.file_uploader(
-            f"PDF ファイル (最大 {MAX_FILES} 個)",
+            f"PDF ファイルを選んでください (最大 {MAX_FILES} 個)",
             type=["pdf"],
             accept_multiple_files=True,
         )
@@ -70,78 +106,63 @@ def main():
         if uploaded:
             st.success(f"{len(uploaded)} 個の PDF を受け取りました．「2. 結合順」へ進んでください．")
 
-    # アップロードの内容が変わったら，前回の結合結果は捨てる
+    names = [f.name for f in uploaded]
+
+    # アップロードの内容が変わったら，並びを名前順に戻し，前回の結合結果は捨てる
     sig = tuple((f.name, f.size) for f in uploaded)
     if ss.get("sig") != sig:
         ss["sig"] = sig
+        ss["order"] = sort_by_name(names)
         ss["merged"] = None
-        ss["reset_n"] += 1
-
-    names = [f.name for f in uploaded]
-    default_idx = sort_by_name(names)
-    order_idx = default_idx
+    order = ss["order"]
 
     # --- 2. 結合順 ---
     with tab_order:
         if not uploaded:
             st.info("先に PDF をアップロードしてください．")
         else:
-            st.caption("既定はファイル名順です．変えたいときは「順番」の数字を書き換えてください．")
-            pages = []
-            for f in uploaded:
-                try:
-                    pages.append(len(PdfReader(io.BytesIO(f.getvalue())).pages))
-                except Exception:
-                    pages.append(None)
-            df = pd.DataFrame(
-                {
-                    "順番": range(1, len(default_idx) + 1),
-                    "ファイル名": [names[i] for i in default_idx],
-                    "ページ数": [pages[i] for i in default_idx],
-                }
-            )
-            edited = st.data_editor(
-                df,
-                key=f"order_{ss['reset_n']}",
-                hide_index=True,
-                use_container_width=True,
-                disabled=["ファイル名", "ページ数"],
-                column_config={
-                    "順番": st.column_config.NumberColumn(
-                        min_value=1, max_value=MAX_FILES, step=1, required=True
-                    )
-                },
-            )
-            if st.button("ファイル名順に戻す"):
-                ss["reset_n"] += 1
-                ss["merged"] = None
-                st.rerun()
-
-            orders = edited["順番"].tolist()
-            order_idx = apply_order(default_idx, orders)
-            if len(set(orders)) != len(orders):
-                st.warning("同じ順番があります．その間はファイル名順で並べます．")
-            st.markdown("**結合する順**")
-            st.markdown("\n".join(f"{n}. {names[i]}" for n, i in enumerate(order_idx, 1)))
+            st.caption("既定はファイル名順です．変えたいときは，ファイル名の左のボタンを押してください．")
+            st.button("ファイル名順に戻す", on_click=_reset_cb, args=(names,))
+            for pos, i in enumerate(order):
+                c_no, c_up, c_down, c_name = st.columns([1, 1, 1, 9], vertical_alignment="center")
+                c_no.write(f"**{pos + 1}**")
+                c_up.button("▲", key=f"up_{pos}", on_click=_move_cb, args=(pos, -1),
+                            disabled=(pos == 0), help="1 つ上へ")
+                c_down.button("▼", key=f"down_{pos}", on_click=_move_cb, args=(pos, 1),
+                              disabled=(pos == len(order) - 1), help="1 つ下へ")
+                c_name.write(names[i])
 
     # --- 3. 結合 ---
     with tab_merge:
         if not uploaded:
             st.info("先に PDF をアップロードしてください．")
         else:
-            st.write(f"{len(order_idx)} 個の PDF を，「2. 結合順」の順に結合します．")
+            st.write(f"{len(order)} 個の PDF を，「2. 結合順」の順に結合します．")
             if st.button("結合する", type="primary"):
                 try:
-                    ss["merged"] = merge_pdfs([uploaded[i].getvalue() for i in order_idx])
+                    ss["merged"] = merge_pdfs([uploaded[i].getvalue() for i in order])
                     ss["merged_at"] = datetime.datetime.now().strftime("%Y-%m-%d-%H-%M-%S")
                 except Exception as e:
                     ss["merged"] = None
                     st.error(f"結合に失敗しました: {e}")
             if ss["merged"]:
                 n = len(PdfReader(io.BytesIO(ss["merged"])).pages)
-                st.success(f"結合しました (全 {n} ページ)．「4. ダウンロード」で受け取ってください．")
+                st.success(f"結合しました (全 {n} ページ)．「4. プレビュー」で確認し，「5. ダウンロード」で受け取ってください．")
 
-    # --- 4. ダウンロード ---
+    # --- 4. プレビュー ---
+    with tab_prev:
+        if not ss["merged"]:
+            st.info("まだ結合していません．「3. 結合」で結合してください．")
+        else:
+            width = st.slider("サムネイルの幅 (px)", min_value=50, max_value=500, value=150)
+            images = cached_thumbnails(ss["merged"], width)
+            per_row = max(1, 700 // width)
+            for start in range(0, len(images), per_row):
+                cols = st.columns(per_row)
+                for k, img in enumerate(images[start:start + per_row]):
+                    cols[k].image(img, caption=f"{start + k + 1}", width=width)
+
+    # --- 5. ダウンロード ---
     with tab_dl:
         if ss["merged"]:
             file_name = f"combined_{ss['merged_at']}.pdf"
