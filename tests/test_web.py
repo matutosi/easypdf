@@ -4,8 +4,6 @@ streamlit の AppTest で，ブラウザを開かずにスクリプトを走ら�
 アップロードの再現まではできないので，ここで見るのは
 「読み込みで落ちないか」と「想定したウィジェットが出るか」まで.
 """
-import importlib.util
-
 import pytest
 
 from conftest import ROOT
@@ -17,12 +15,6 @@ WEB_APPS = {
     "highlight_pdf": "highlight_pdf/highlight_pdf_web.py",
     "extract_x": "extract_x/extract_x_web.py",
 }
-
-# combine_pdf_web はサムネイルの作成に opencv を使う
-needs_cv2 = pytest.mark.skipif(
-    importlib.util.find_spec("cv2") is None, reason="opencv-python が要る"
-)
-
 
 def run_app(rel_path, tmp_path, monkeypatch):
     """作業ディレクトリを移してからアプリを走らせる (書き出しを散らかさない)."""
@@ -41,7 +33,6 @@ class TestRunsWithoutException:
         at = run_app(WEB_APPS["extract_x"], tmp_path, monkeypatch)
         assert not at.exception
 
-    @needs_cv2
     def test_combine_pdf_web(self, tmp_path, monkeypatch):
         """結合の web 版が落ちずに立ち上がる."""
         at = run_app(WEB_APPS["combine_pdf"], tmp_path, monkeypatch)
@@ -61,11 +52,11 @@ class TestWidgets:
         at = run_app(WEB_APPS["extract_x"], tmp_path, monkeypatch)
         assert len(at.get("file_uploader")) == 1
 
-    @needs_cv2
     def test_combine_pdf_web_widgets(self, tmp_path, monkeypatch):
-        """PDF の受け口が出る."""
+        """PDF の受け口が出る．タブは 4 つ (アップロード・結合順・結合・ダウンロード)."""
         at = run_app(WEB_APPS["combine_pdf"], tmp_path, monkeypatch)
         assert len(at.get("file_uploader")) == 1
+        assert len(at.tabs) == 4
 
 
 class TestSource:
