@@ -43,3 +43,10 @@ def test_thumbnails_one_png_per_page_even_with_many_pages():
         imgs = web.render_thumbnails(big, width)
         assert len(imgs) == n
         assert imgs[0][:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_merge_pdfs_reports_progress():
+    data = (FIX / "01.pdf").read_bytes()
+    calls = []
+    web.merge_pdfs([data] * 3, lambda done, total: calls.append((done, total)))
+    assert calls == [(1, 3), (2, 3), (3, 3)]

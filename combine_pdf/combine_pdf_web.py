@@ -40,11 +40,17 @@ def move(order, pos, delta):
     return out
 
 
-def merge_pdfs(streams):
-    """PDF のバイト列を順に結合して，結合後のバイト列を返す."""
+def merge_pdfs(streams, on_progress=None):
+    """PDF のバイト列を順に結合して，結合後のバイト列を返す.
+
+    on_progress(済んだ数, 全体の数) を 1 ファイル結合するごとに呼ぶ (省略できる).
+    """
     writer = PdfWriter()
-    for s in streams:
+    total = len(streams)
+    for n, s in enumerate(streams, 1):
         writer.append(PdfReader(io.BytesIO(s)))
+        if on_progress:
+            on_progress(n, total)
     out = io.BytesIO()
     writer.write(out)
     return out.getvalue()
@@ -139,12 +145,19 @@ def main():
         else:
             st.write(f"{len(order)} 個の PDF を，「2. 結合順」の順に結合します．")
             if st.button("結合する", type="primary"):
+                bar = st.progress(0.0, text="結合を始めます…")
+
+                def show(done, total):
+                    bar.progress(done / total, text=f"結合中… {done} / {total} 個 ({names[order[done - 1]]})")
+
                 try:
-                    ss["merged"] = merge_pdfs([uploaded[i].getvalue() for i in order])
+                    ss["merged"] = merge_pdfs([uploaded[i].getvalue() for i in order], show)
                     ss["merged_at"] = datetime.datetime.now().strftime("%Y-%m-%d-%H-%M-%S")
                 except Exception as e:
                     ss["merged"] = None
                     st.error(f"結合に失敗しました: {e}")
+                finally:
+                    bar.empty()
             if ss["merged"]:
                 n = len(PdfReader(io.BytesIO(ss["merged"])).pages)
                 st.success(f"結合しました (全 {n} ページ)．「4. プレビュー」で確認し，「5. ダウンロード」で受け取ってください．")
