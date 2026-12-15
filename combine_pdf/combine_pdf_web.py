@@ -5,7 +5,7 @@ PDF を結合する Streamlit アプリ (streamlit + pypdf + PyMuPDF).
 
 1. アップロード: PDF を選ぶ (最大 99 ファイル)
 2. 結合順:       既定はファイル名順. 「▲」「▼」ボタンをマウスで押して並べ替える
-3. 結合:         結合を実行する
+3. 結合:         結合を実行する (オプションで，指定ページからページ番号を付ける)
 4. プレビュー:   ページごとのサムネイル (幅を指定できる)
 5. ダウンロード: 結合した PDF を受け取る
 
@@ -54,6 +54,37 @@ def merge_pdfs(streams, on_progress=None):
     out = io.BytesIO()
     writer.write(out)
     return out.getvalue()
+
+
+POSITIONS = {"下中央": "center", "下右": "right", "下左": "left"}
+
+
+def add_page_numbers(pdf_bytes, start_page=1, first_number=1, position="center",
+                     font_size=10, margin=20):
+    """start_page (1 始まり) 以降のページの下部にページ番号を入れ，PDF のバイト列を返す.
+
+    start_page のページに first_number を入れ，以降 1 ずつ増やす.
+    start_page より前のページには番号を入れない.
+    position は "left" / "center" / "right".
+    """
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        for idx in range(max(start_page, 1) - 1, len(doc)):
+            page = doc[idx]
+            text = str(first_number + idx - (max(start_page, 1) - 1))
+            w = pymupdf.get_text_length(text, fontname="helv", fontsize=font_size)
+            rect = page.rect  # 回転を考慮した見た目の座標
+            if position == "left":
+                x = margin
+            elif position == "right":
+                x = rect.width - margin - w
+            else:
+                x = (rect.width - w) / 2
+            y = rect.height - margin
+            # 見た目の座標から，回転前の座標へ変換して挿入する
+            pt = pymupdf.Point(x, y) * page.derotation_matrix
+            page.insert_text(pt, text, fontname="helv", fontsize=font_size,
+                             rotate=page.rotation, color=(0, 0, 0))
+        return doc.tobytes()
 
 
 def render_thumbnails(pdf_bytes, width):
@@ -144,6 +175,17 @@ def main():
             st.info("先に PDF をアップロードしてください．")
         else:
             st.write(f"{len(order)} 個の PDF を，「2. 結合順」の順に結合します．")
+            with st.expander("オプション: ページ番号"):
+                numbering = st.checkbox("ページ番号を付ける", key="numbering")
+                c1, c2 = st.columns(2)
+                num_start = c1.number_input("番号を付け始めるページ (結合後の何ページ目から)",
+                                            min_value=1, value=1, step=1, disabled=not numbering)
+                num_first = c2.number_input("そのページに付ける番号", value=1, step=1,
+                                            disabled=not numbering)
+                c3, c4 = st.columns(2)
+                num_pos = c3.selectbox("位置", list(POSITIONS), disabled=not numbering)
+                num_size = c4.number_input("文字の大きさ (pt)", min_value=4, max_value=48,
+                                           value=10, step=1, disabled=not numbering)
             if st.button("結合する", type="primary"):
                 bar = st.progress(0.0, text="結合を始めます…")
 
@@ -151,7 +193,11 @@ def main():
                     bar.progress(done / total, text=f"結合中… {done} / {total} 個 ({names[order[done - 1]]})")
 
                 try:
-                    ss["merged"] = merge_pdfs([uploaded[i].getvalue() for i in order], show)
+                    merged = merge_pdfs([uploaded[i].getvalue() for i in order], show)
+                    if numbering:
+                        merged = add_page_numbers(merged, int(num_start), int(num_first),
+                                                  POSITIONS[num_pos], int(num_size))
+                    ss["merged"] = merged
                     ss["merged_at"] = datetime.datetime.now().strftime("%Y-%m-%d-%H-%M-%S")
                 except Exception as e:
                     ss["merged"] = None
