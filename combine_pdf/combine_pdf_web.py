@@ -57,7 +57,7 @@ def merge_pdfs(streams, on_progress=None):
 
 
 PT_PER_MM = 72 / 25.4
-DEFAULT_BOTTOM_MM = round(20 / PT_PER_MM, 2)  # 従来の位置 (下から 20 pt) = 7.06 mm
+DEFAULT_BOTTOM_MM = 10.0  # 下端からの既定の位置 (mm)
 
 POSITIONS = {"下中央": "center", "下右": "right", "下左": "left"}
 
