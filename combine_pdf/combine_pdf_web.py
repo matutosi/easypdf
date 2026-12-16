@@ -56,16 +56,20 @@ def merge_pdfs(streams, on_progress=None):
     return out.getvalue()
 
 
+PT_PER_MM = 72 / 25.4
+DEFAULT_BOTTOM_MM = round(20 / PT_PER_MM, 2)  # 従来の位置 (下から 20 pt) = 7.06 mm
+
 POSITIONS = {"下中央": "center", "下右": "right", "下左": "left"}
 
 
 def add_page_numbers(pdf_bytes, start_page=1, first_number=1, position="center",
-                     font_size=10, margin=20):
+                     font_size=10, margin=20, bottom_mm=DEFAULT_BOTTOM_MM):
     """start_page (1 始まり) 以降のページの下部にページ番号を入れ，PDF のバイト列を返す.
 
     start_page のページに first_number を入れ，以降 1 ずつ増やす.
     start_page より前のページには番号を入れない.
     position は "left" / "center" / "right".
+    bottom_mm はページの下端から番号の基準線までの距離 (mm). margin (pt) は左右の余白.
     """
     with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
         for idx in range(max(start_page, 1) - 1, len(doc)):
@@ -79,7 +83,7 @@ def add_page_numbers(pdf_bytes, start_page=1, first_number=1, position="center",
                 x = rect.width - margin - w
             else:
                 x = (rect.width - w) / 2
-            y = rect.height - margin
+            y = rect.height - bottom_mm * PT_PER_MM
             # 見た目の座標から，回転前の座標へ変換して挿入する
             pt = pymupdf.Point(x, y) * page.derotation_matrix
             page.insert_text(pt, text, fontname="helv", fontsize=font_size,
@@ -186,6 +190,10 @@ def main():
                 num_pos = c3.selectbox("位置", list(POSITIONS), disabled=not numbering)
                 num_size = c4.number_input("文字の大きさ (pt)", min_value=4, max_value=48,
                                            value=10, step=1, disabled=not numbering)
+                num_bottom = st.number_input("下端からの位置 (mm) — ＋／－ボタンで調整",
+                                             min_value=0.0, max_value=100.0,
+                                             value=DEFAULT_BOTTOM_MM, step=1.0, format="%.2f",
+                                             disabled=not numbering)
             if st.button("結合する", type="primary"):
                 bar = st.progress(0.0, text="結合を始めます…")
 
@@ -196,7 +204,8 @@ def main():
                     merged = merge_pdfs([uploaded[i].getvalue() for i in order], show)
                     if numbering:
                         merged = add_page_numbers(merged, int(num_start), int(num_first),
-                                                  POSITIONS[num_pos], int(num_size))
+                                                  POSITIONS[num_pos], int(num_size),
+                                                  bottom_mm=float(num_bottom))
                     ss["merged"] = merged
                     ss["merged_at"] = datetime.datetime.now().strftime("%Y-%m-%d-%H-%M-%S")
                 except Exception as e:
