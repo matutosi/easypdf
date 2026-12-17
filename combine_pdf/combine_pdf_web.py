@@ -14,6 +14,7 @@ PDF を結合する Streamlit アプリ (streamlit + pypdf + PyMuPDF).
 
 import datetime
 import io
+import re
 
 import pymupdf  # PyMuPDF
 import streamlit as st
@@ -22,9 +23,20 @@ from pypdf import PdfReader, PdfWriter
 MAX_FILES = 99
 
 
+def _natural_key(name):
+    """拡張子を除いた名前を，数字のまとまりを数として比べるためのキーにする.
+
+    "2.pdf" < "10.pdf" になる (文字列の比べ方では "10.pdf" が先になる).
+    split の結果は「文字列, 数, 文字列, …」の順で必ず同じ型が同じ位置に並ぶ.
+    """
+    stem = re.sub(r"\.pdf$", "", name, flags=re.IGNORECASE).lower()
+    return [int(t) if k % 2 else t for k, t in enumerate(re.split(r"(\d+)", stem))]
+
+
 def sort_by_name(names):
-    """ファイル名順 (大文字小文字を区別しない) に並べた添字を返す."""
-    return sorted(range(len(names)), key=lambda i: (names[i].lower(), names[i]))
+    """ファイル名順 (大文字小文字を区別せず，数字は数の大小で) に並べた添字を返す."""
+    return sorted(range(len(names)),
+                  key=lambda i: (_natural_key(names[i]), names[i].lower(), names[i]))
 
 
 def move(order, pos, delta):
@@ -40,15 +52,27 @@ def move(order, pos, delta):
     return out
 
 
-def merge_pdfs(streams, on_progress=None):
+class MergeError(Exception):
+    """結合できなかったファイルの名前つきで知らせるための例外."""
+
+
+def merge_pdfs(streams, on_progress=None, names=None):
     """PDF のバイト列を順に結合して，結合後のバイト列を返す.
 
     on_progress(済んだ数, 全体の数) を 1 ファイル結合するごとに呼ぶ (省略できる).
+    names (streams と同じ長さのファイル名) を渡すと，読めないファイルがあったとき，
+    そのファイル名を入れた MergeError にする (パスワード付き・壊れたファイルなど).
     """
     writer = PdfWriter()
     total = len(streams)
     for n, s in enumerate(streams, 1):
-        writer.append(PdfReader(io.BytesIO(s)))
+        try:
+            writer.append(PdfReader(io.BytesIO(s)))
+        except Exception as e:
+            label = f"「{names[n - 1]}」" if names else f"{n} 番目のファイル"
+            raise MergeError(
+                f"{label}を読み込めません (パスワード付きか，壊れている可能性があります): "
+                f"{type(e).__name__}: {e}") from e
         if on_progress:
             on_progress(n, total)
     out = io.BytesIO()
@@ -70,8 +94,13 @@ def add_page_numbers(pdf_bytes, start_page=1, first_number=1, position="center",
     start_page より前のページには番号を入れない.
     position は "left" / "center" / "right".
     bottom_mm はページの下端から番号の基準線までの距離 (mm). margin (pt) は左右の余白.
+    ページの下半分に収まるよう，ページの高さの半分を超える距離は半分に切り詰める.
+    start_page が総ページ数を超えるときは，番号が 1 つも入らないので ValueError にする.
     """
     with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        if max(start_page, 1) > len(doc):
+            raise ValueError(
+                f"番号を付け始めるページ ({start_page}) が，結合後の総ページ数 ({len(doc)}) を超えています")
         for idx in range(max(start_page, 1) - 1, len(doc)):
             page = doc[idx]
             text = str(first_number + idx - (max(start_page, 1) - 1))
@@ -83,7 +112,7 @@ def add_page_numbers(pdf_bytes, start_page=1, first_number=1, position="center",
                 x = rect.width - margin - w
             else:
                 x = (rect.width - w) / 2
-            y = rect.height - bottom_mm * PT_PER_MM
+            y = rect.height - min(bottom_mm * PT_PER_MM, rect.height / 2)
             # 見た目の座標から，回転前の座標へ変換して挿入する
             pt = pymupdf.Point(x, y) * page.derotation_matrix
             page.insert_text(pt, text, fontname="helv", fontsize=font_size,
@@ -106,8 +135,23 @@ def render_thumbnails(pdf_bytes, width):
 
 
 @st.cache_data(show_spinner="サムネイルを作っています…")
-def cached_thumbnails(pdf_bytes, width):
-    return render_thumbnails(pdf_bytes, width)
+def cached_thumbnails(_pdf_bytes, merged_id, width):
+    """結合ごとの通し番号 merged_id と幅で保存する.
+
+    先頭が _ の引数は保存先の判定に使われないので，画面を操作するたびに
+    PDF 全体を読んで判定することがない. 結合し直すと merged_id が変わる.
+    """
+    return render_thumbnails(_pdf_bytes, width)
+
+
+def numbering_signature(numbering, start, first, position, size, bottom):
+    """ページ番号の設定を比べるための組. 番号を付けないときは，ほかの設定を見ない."""
+    if not numbering:
+        return (False,)
+    return (True, int(start), int(first), position, int(size), float(bottom))
+
+
+STALE_MSG = "ページ番号の設定が，結合したときと変わっています．反映するには，もう一度「結合する」を押してください．"
 
 
 def _move_cb(pos, delta):
@@ -129,6 +173,7 @@ def main():
     ss = st.session_state
     ss.setdefault("merged", None)
     ss.setdefault("order", [])
+    opts = None  # 「3. 結合」のページ番号の設定 (アップロード前は None)
 
     tab_up, tab_order, tab_merge, tab_prev, tab_dl = st.tabs(
         ["1. アップロード", "2. 結合順", "3. 結合", "4. プレビュー", "5. ダウンロード"]
@@ -194,6 +239,7 @@ def main():
                                              min_value=0.0, max_value=100.0,
                                              value=DEFAULT_BOTTOM_MM, step=1.0, format="%.2f",
                                              disabled=not numbering)
+            opts = numbering_signature(numbering, num_start, num_first, num_pos, num_size, num_bottom)
             if st.button("結合する", type="primary"):
                 bar = st.progress(0.0, text="結合を始めます…")
 
@@ -201,12 +247,16 @@ def main():
                     bar.progress(done / total, text=f"結合中… {done} / {total} 個 ({names[order[done - 1]]})")
 
                 try:
-                    merged = merge_pdfs([uploaded[i].getvalue() for i in order], show)
+                    merged = merge_pdfs([uploaded[i].getvalue() for i in order], show,
+                                        names=[names[i] for i in order])
                     if numbering:
                         merged = add_page_numbers(merged, int(num_start), int(num_first),
                                                   POSITIONS[num_pos], int(num_size),
                                                   bottom_mm=float(num_bottom))
                     ss["merged"] = merged
+                    ss["merged_id"] = ss.get("merged_id", 0) + 1
+                    ss["merged_pages"] = len(PdfReader(io.BytesIO(merged)).pages)  # 結合時に 1 回だけ数える
+                    ss["merged_opts"] = opts
                     ss["merged_at"] = datetime.datetime.now().strftime("%Y-%m-%d-%H-%M-%S")
                 except Exception as e:
                     ss["merged"] = None
@@ -214,16 +264,20 @@ def main():
                 finally:
                     bar.empty()
             if ss["merged"]:
-                n = len(PdfReader(io.BytesIO(ss["merged"])).pages)
+                n = ss["merged_pages"]
                 st.success(f"結合しました (全 {n} ページ)．「4. プレビュー」で確認し，「5. ダウンロード」で受け取ってください．")
+                if opts is not None and ss.get("merged_opts") != opts:
+                    st.warning(STALE_MSG)
 
     # --- 4. プレビュー ---
     with tab_prev:
         if not ss["merged"]:
             st.info("まだ結合していません．「3. 結合」で結合してください．")
         else:
+            if opts is not None and ss.get("merged_opts") != opts:
+                st.warning(STALE_MSG)
             width = st.slider("サムネイルの幅 (px)", min_value=100, max_value=600, value=350)
-            images = cached_thumbnails(ss["merged"], width)
+            images = cached_thumbnails(ss["merged"], ss["merged_id"], width)
             per_row = max(1, 700 // width)
             for start in range(0, len(images), per_row):
                 cols = st.columns(per_row)
@@ -233,6 +287,8 @@ def main():
     # --- 5. ダウンロード ---
     with tab_dl:
         if ss["merged"]:
+            if opts is not None and ss.get("merged_opts") != opts:
+                st.warning(STALE_MSG)
             file_name = f"combined_{ss['merged_at']}.pdf"
             st.download_button(
                 "結合した PDF をダウンロード",
