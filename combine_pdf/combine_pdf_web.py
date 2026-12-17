@@ -222,7 +222,7 @@ def main():
         if not ss["merged"]:
             st.info("まだ結合していません．「3. 結合」で結合してください．")
         else:
-            width = st.slider("サムネイルの幅 (px)", min_value=50, max_value=500, value=150)
+            width = st.slider("サムネイルの幅 (px)", min_value=100, max_value=600, value=350)
             images = cached_thumbnails(ss["merged"], width)
             per_row = max(1, 700 // width)
             for start in range(0, len(images), per_row):

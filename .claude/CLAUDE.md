@@ -31,6 +31,9 @@ Streamlit の web 版 (`*_web.py`) もある．
 
 ### 現在の状態
 
+- 2026-12-17 11:51 (このセッション，MATUTOSI_DP)
+  **`combine_pdf_web.py` のプレビュー幅スライダーを 最小 100・最大 600・既定 350 にした** (以前は 50〜500・既定 150)．
+
 - 2026-08-28 12:52
   **`highlight_xlsx/` を消し，easyPDF を PDF 専用にした** (convex と重複していたため)．
   一致テストの対象から外し，README に convex への案内を入れた．テストは 77 passed / 2 skipped
