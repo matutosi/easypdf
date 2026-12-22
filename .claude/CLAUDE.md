@@ -158,17 +158,20 @@ Streamlit の web 版 (`*_web.py`) もある．
 python tests/compare_all.py     # まとめて突き合わせる
 ```
 
-### 次にやること
+### 未了・次にやること
 
-- **【要判断】Releases の `highlight_xlsx.exe` をどうするか**．
-  `v2026.08.28` に添付したままで，リポジトリには元のコードが無い状態になっている．
-  外すなら `gh release delete-asset v2026.08.28 highlight_xlsx.exe`．
-  **手元の `highlight_xlsx/highlight_xlsx.exe` と `__pycache__` も残っている**
-  (git 管理外なので `git rm` では消えない)．
-- **急ぎのものは無い** (2026-08-28 時点)．バグは全部直し，テストは 81 passed で xfail は 0 件．
-リファクタリングの案6つもすべて入れた．
+**するべきことはこの一覧だけに書く** (ほかの節には番号で指す)．終わったら行を消し，経緯は [history](notes/history.md) へ．
+2026-12-22 にまとめる前の記述は history の「2026-12-22 (まとめる前の「次にやること」)」に原文がある．
 
-- **`combine_pdf_web.py` は `opencv-python` が要る** (サムネイルの作成に使っている)．
-  入っていない環境ではテストが skip される．requirements.txt も無い．
-  `st.image` に置き換えれば依存を減らせる (未着手)．
-- `R/` に移植したのは表抽出と文字抽出まで．`extract_text(layout = TRUE)` は突き合わせていない．
+#### A. ユーザの判断待ち
+
+1. **Releases の `highlight_xlsx.exe` をどうするか**．`v2026.08.28` に添付したままで，リポジトリには元のコードが無い．
+   外すなら `gh release delete-asset v2026.08.28 highlight_xlsx.exe`．
+   手元の `highlight_xlsx/highlight_xlsx.exe` と `__pycache__` も残っている (git 管理外なので `git rm` では消えない)．
+
+#### B. 作業 (判断なしで進められる)
+
+1. **`combine_pdf_web.py` の `opencv-python` への依存を減らす** (サムネイルの作成に使っている．`st.image` に置き換える．未着手)．
+   入っていない環境ではテストが skip される．requirements.txt も無い (状態未確認: `combine_pdf/requirements.txt` はある)．
+2. **`combine_pdf_web.py` のアップロード後の画面の動き (警告の表示・エラー文) を確かめる** (2026-12-18 の直しは起動のみで確認)．
+3. **R 移植版の `extract_text(layout = TRUE)` を pdfplumber と突き合わせる** (`R/` に移植したのは表抽出と文字抽出まで)．
